@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+    <title>Animal Detection</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@1.3.1/dist/tf.min.js"></script>
+
+    <script
+        src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@0.8.3/dist/teachablemachine-image.min.js"></script>
+
+    <script>
+        window.addEventListener("load", function () {
+
+            console.log("TensorFlow:", !!window.tf);
+            console.log("Teachable Machine:", !!window.tmImage);
+
+            if (window.tmImage) {
+                document.getElementById("prediction").innerText =
+                    "AI libraries loaded successfully";
+            } else {
+                document.getElementById("prediction").innerText =
+                    "Teachable Machine library failed to load";
+            }
+
+        });
+    </script>
+
+    <style>
+        body {
+            font-family: Arial;
+            text-align: center;
+            padding: 20px;
+        }
+
+        button {
+            padding: 14px 22px;
+            margin: 8px;
+            font-size: 17px;
+        }
+
+        #status {
+            font-size: 20px;
+            font-weight: bold;
+        }
+
+        video {
+            width: 100%;
+            max-width: 400px;
+        }
+    </style>
+</head>
+
+<body>
+
+    <h2>Animal Detection 123</h2>
+
+    <button onclick="startDetection()">Start Camera</button>
+    <button onclick="stopDetection()">Stop Camera</button>
+
+    <div id="camera"></div>
+
+    <h3 id="prediction">Waiting...</h3>
+    <h3 id="status">Status: OFF</h3>
+
+    <script>
+
+        // 1. YOUR TEACHABLE MACHINE MODEL URL
+        const MODEL_URL =
+            "https://teachablemachine.withgoogle.com/models/zQTbDmytE/";
+
+        // 2. YOUR EXISTING ARDUINO HTTP URLS
+        const ARDUINO_ON_URL =
+            "http://192.168.4.1/ON";
+
+        const ARDUINO_OFF_URL =
+            "http://192.168.4.1/OFF";
+
+        // 3. CLASSIFICATION SETTINGS
+        const DEER_CLASS = "Person";
+        const ON_THRESHOLD = 0.85;
+        const OFF_THRESHOLD = 0.45;
+
+        let model;
+        let video;
+        let stream;
+        let running = false;
+        let ledIsOn = false;
+
+        let highCount = 0;
+        let lowCount = 0;
+
+        window.addEventListener("load", () => {
+            if (window.tmImage) {
+                document.getElementById("prediction").innerText =
+                    "AI library loaded successfully";
+            } else {
+                document.getElementById("prediction").innerText =
+                    "ERROR: Teachable Machine library not loaded";
+            }
+        });
+        // 4. LOAD MODEL AND START CAMERA
+        async function startDetection() {
+
+            try {
+                document.getElementById("prediction").innerText =
+                    "Loading model...";
+
+                model = await tmImage.load(
+                    MODEL_URL + "model.json",
+                    MODEL_URL + "metadata.json"
+                );
+
+                // Use the phone's rear camera
+                stream = await navigator.mediaDevices.getUserMedia({
+                    video: {
+                        facingMode: { ideal: "environment" }
+                    },
+                    audio: false
+                });
+
+                video = document.createElement("video");
+                video.srcObject = stream;
+                video.autoplay = true;
+                video.playsInline = true;
+
+                await video.play();
+
+                document.getElementById("camera").innerHTML = "";
+                document.getElementById("camera").appendChild(video);
+
+                running = true;
+
+                detectAnimal();
+
+            } catch (error) {
+                document.getElementById("prediction").innerText =
+                    "Error: " + error.message;
+            }
+        }
+
+        // 5. CLASSIFY CAMERA IMAGE
+        async function detectAnimal() {
+
+            if (!running) return;
+
+            const predictions = await model.predict(video);
+
+            let deerConfidence = 0;
+
+            predictions.forEach(p => {
+
+                if (p.className === DEER_CLASS) {
+                    deerConfidence = p.probability;
+                }
+
+            });
+
+            document.getElementById("prediction").innerText =
+                "Deer confidence: " +
+                (deerConfidence * 100).toFixed(1) + "%";
+
+            // 6. DECISION LOGIC
+
+            if (deerConfidence >= ON_THRESHOLD) {
+
+                highCount++;
+                lowCount = 0;
+
+                if (highCount >= 3 && !ledIsOn) {
+                    await sendCommand(true);
+                }
+
+            } else if (deerConfidence <= OFF_THRESHOLD) {
+
+                lowCount++;
+                highCount = 0;
+
+                if (lowCount >= 5 && ledIsOn) {
+                    await sendCommand(false);
+                }
+
+            } else {
+                highCount = 0;
+                lowCount = 0;
+            }
+
+            if (running) {
+                setTimeout(detectAnimal, 300);
+            }
+        }
+
+        // 7. SEND HTTP COMMAND TO ARDUINO
+        async function sendCommand(turnOn) {
+
+            const url = turnOn
+                ? ARDUINO_ON_URL
+                : ARDUINO_OFF_URL;
+
+            const status = document.getElementById("status");
+
+            status.innerText = "Sending command to Arduino...";
+
+            try {
+
+                await fetch(url, {
+                    method: "GET",
+                    mode: "no-cors",
+                    cache: "no-store"
+                });
+
+                ledIsOn = turnOn;
+
+                status.innerText = turnOn
+                    ? "Command sent: ON - Deer detected"
+                    : "Command sent: OFF - No deer detected";
+
+                console.log("Arduino command dispatched:", url);
+
+            } catch (error) {
+
+                status.innerText =
+                    "HTTP request failed: " + error.message;
+
+                console.error("Arduino fetch error:", error);
+            }
+        }
+
+        // 8. STOP CAMERA
+        function stopDetection() {
+
+            running = false;
+
+            if (stream) {
+                stream.getTracks().forEach(track => track.stop());
+            }
+
+            document.getElementById("camera").innerHTML = "";
+            document.getElementById("prediction").innerText =
+                "Camera stopped";
+        }
+
+    </script>
+
+</body>
+
+</html>
